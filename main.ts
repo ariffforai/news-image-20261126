@@ -8,14 +8,25 @@
  *
  * Node.js 22, standard library only. No network access, no clock
  * reads, no randomness: the program copies fixed bytes, so two runs
- * always produce byte-identical output.
+ * always produce byte-identical output. Before writing, it verifies
+ * the source file against the known-good SHA-256 of the approved
+ * front page, and it verifies the written copy's hash too, so a
+ * corrupted or swapped entry.png can never be submitted silently.
  */
 import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_BYTES = 1048576;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// SHA-256 of the approved front page (entry.png, 385018 bytes, 1024x1024).
+const EXPECTED_SHA256 =
+  "78390444a0cf4ceb3cdc8c46ddfedb4b1239d6a825428c8f60f9e2f138d7628b";
+
+function sha256(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
 
 function die(message: string): never {
   console.error(`error: ${message}`);
@@ -36,6 +47,10 @@ try {
 
 if (bytes.length > MAX_BYTES) {
   die(`entry.png is ${bytes.length} bytes, over the 1 MiB limit`);
+}
+// Integrity check: the source must be the approved front page exactly.
+if (sha256(bytes) !== EXPECTED_SHA256) {
+  die(`entry.png SHA-256 mismatch: expected ${EXPECTED_SHA256}`);
 }
 if (!bytes.subarray(0, 8).equals(PNG_MAGIC)) {
   die("entry.png does not start with the PNG signature");
@@ -67,6 +82,9 @@ const written = readFileSync(targetPath);
 if (!written.equals(bytes)) {
   die("read-back does not match entry.png");
 }
+if (sha256(written) !== EXPECTED_SHA256) {
+  die("written entry.png SHA-256 mismatch");
+}
 const size = statSync(targetPath).size;
 console.log(`wrote ${size} bytes (${width}x${height}) to ${targetPath}`);
-console.log("verified: read-back matches, whole PNG, within size limits");
+console.log("verified: read-back matches, SHA-256 matches, whole PNG, within size limits");
